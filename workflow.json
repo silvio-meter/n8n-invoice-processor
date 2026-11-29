@@ -1,0 +1,747 @@
+{
+  "name": "Racuni - obrada ulaznih racuna",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "label:\"Ulazni racuni\" has:attachment",
+          "readStatus": "both"
+        },
+        "options": {
+          "downloadAttachments": true,
+          "dataPropertyAttachmentsPrefixName": "attachment_"
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "8ca7d800-31c8-48e1-8a74-e27bd31e95ab",
+      "name": "Gmail Trigger",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (const item of $input.all()) {\n  const binary = item.binary || {};\n  for (const key of Object.keys(binary)) {\n    const file = binary[key];\n    const mime = String(file.mimeType || '').toLowerCase();\n    const fileName = String(file.fileName || '').toLowerCase();\n    if (mime.includes('pdf') || fileName.endsWith('.pdf')) {\n      results.push({\n        json: {\n          izvorni_email: item.json.from || item.json.From || item.json.sender || '',\n          predmet_emaila: item.json.subject || item.json.Subject || '',\n          izvorni_privitak: file.fileName || 'racun.pdf',\n        },\n        binary: {\n          data: file,\n        },\n      });\n    }\n  }\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "id": "5b711aee-09c3-472a-9e7f-90b25e0896a6",
+      "name": "Izdvoji PDF privitke"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {
+          "joinPages": true,
+          "keepSource": "both"
+        }
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "id": "397d71ad-31af-4566-a81f-62313f57b299",
+      "name": "Izvuci tekst iz PDF-a"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Ti izdvajaš podatke s hrvatskog ulaznog (dobavljačevog) računa. Iz teksta računa vrati SAMO JSON, bez ikakvog drugog teksta, u točno ovom obliku:\n{\n  \"dobavljac\": \"naziv tvrtke dobavljača\",\n  \"oib_dobavljaca\": \"11 znamenki, bez razmaka\",\n  \"broj_racuna\": \"broj računa\",\n  \"datum_izdavanja\": \"YYYY-MM-DD\",\n  \"datum_dospijeca\": \"YYYY-MM-DD ili prazan string ako nije naveden\",\n  \"osnovica_eur\": 0.00,\n  \"pdv_eur\": 0.00,\n  \"ukupno_eur\": 0.00,\n  \"iban\": \"IBAN bez razmaka, velikim slovima\",\n  \"poziv_na_broj\": \"poziv na broj ili prazan string\"\n}\n\nPravila:\n- Datume pretvori iz formata DD.MM.YYYY u YYYY-MM-DD.\n- Iznose pretvori u broj (zarez je decimalni separator, npr. 145,00 postaje 145.00).\n- Ako neko polje nedostaje ili nije čitljivo, za tekst stavi prazan string, a za iznos null.\n- Ne izmišljaj datum dospijeća, IBAN ni iznose.\n- Zanemari natpise PRIMJER / TESTNI PODACI.\n\nTekst računa:\n{{ $json.text }}",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        800,
+        0
+      ],
+      "id": "bdbe2f2e-85ff-48c5-a5b0-580cd37efbec",
+      "name": "Izvuci polja racuna"
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\"dobavljac\": \"PRIMJER UREDSKI MATERIJAL d.o.o.\", \"oib_dobavljaca\": \"12345678903\", \"broj_racuna\": \"R-2026-0142\", \"datum_izdavanja\": \"2026-11-12\", \"datum_dospijeca\": \"2026-11-26\", \"osnovica_eur\": 145.0, \"pdv_eur\": 36.25, \"ukupno_eur\": 181.25, \"iban\": \"HR0012340000000000001\", \"poziv_na_broj\": \"HR00 142-2026\"}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        920,
+        -220
+      ],
+      "id": "a3975933-d32a-401e-a0ce-f5afdcd644df",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "model": "grok-4.20-0309-non-reasoning",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatXAiGrok",
+      "typeVersion": 1,
+      "position": [
+        920,
+        220
+      ],
+      "id": "4b78f6d8-036b-4227-ad8a-983bdad16c7c",
+      "name": "xAI Grok Chat Model",
+      "credentials": {
+        "xAiApi": {
+          "id": "YOUR_XAI_CREDENTIAL_ID",
+          "name": "xAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const raw = ($json.output && typeof $json.output === 'object') ? $json.output : $json;\n\nfunction asText(value) {\n  if (value === undefined || value === null) return '';\n  return String(value).trim();\n}\n\nfunction parseAmount(value) {\n  if (value === undefined || value === null || value === '') return null;\n  if (typeof value === 'number' && Number.isFinite(value)) {\n    return Math.round(value * 100) / 100;\n  }\n  const normalized = String(value)\n    .replace(/[€\\s]/g, '')\n    .replace(/EUR/gi, '')\n    .replace(',', '.');\n  const amount = Number(normalized);\n  return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null;\n}\n\nfunction parseDateIso(value) {\n  const text = asText(value).replace(/\\.$/, '');\n  if (!text) return '';\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) return text;\n  const match = text.match(/^(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})$/);\n  if (match) {\n    return `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;\n  }\n  return text;\n}\n\nfunction formatAmountHr(value) {\n  return value.toFixed(2).replace('.', ',');\n}\n\nfunction sanitizePart(value) {\n  return asText(value)\n    .replace(/\\s*(j\\.)?d\\.o\\.o\\.?/gi, '')\n    .replace(/\\s*\\bdoo\\b/gi, '')\n    .replace(/[^A-Za-z0-9]+/g, '-')\n    .replace(/-+/g, '-')\n    .replace(/^-|-$/g, '')\n    .toUpperCase();\n}\n\nconst fields = {\n  dobavljac: asText(raw.dobavljac),\n  oib_dobavljaca: asText(raw.oib_dobavljaca).replace(/\\s/g, ''),\n  broj_racuna: asText(raw.broj_racuna),\n  datum_izdavanja: parseDateIso(raw.datum_izdavanja),\n  datum_dospijeca: parseDateIso(raw.datum_dospijeca),\n  osnovica_eur: parseAmount(raw.osnovica_eur),\n  pdv_eur: parseAmount(raw.pdv_eur),\n  ukupno_eur: parseAmount(raw.ukupno_eur),\n  iban: asText(raw.iban).replace(/\\s/g, '').toUpperCase(),\n  poziv_na_broj: asText(raw.poziv_na_broj),\n};\n\nconst required = [\n  'dobavljac',\n  'oib_dobavljaca',\n  'broj_racuna',\n  'datum_izdavanja',\n  'datum_dospijeca',\n  'osnovica_eur',\n  'pdv_eur',\n  'ukupno_eur',\n  'iban',\n];\n\nconst notes = [];\nfor (const key of required) {\n  if (fields[key] === '' || fields[key] === null) {\n    notes.push('Nedostaje polje: ' + key);\n  }\n}\n\nif (fields.oib_dobavljaca && !/^\\d{11}$/.test(fields.oib_dobavljaca)) {\n  notes.push('OIB nije u formatu od 11 znamenki');\n}\n\nif (fields.osnovica_eur !== null && fields.pdv_eur !== null && fields.ukupno_eur !== null) {\n  const sum = Math.round((fields.osnovica_eur + fields.pdv_eur) * 100) / 100;\n  const diff = Math.abs(sum - fields.ukupno_eur);\n  if (diff > 0.02) {\n    notes.push(\n      'Zbroj osnovice i PDV-a (' + formatAmountHr(sum) + ' EUR) ne odgovara ukupnom iznosu (' + formatAmountHr(fields.ukupno_eur) + ' EUR)'\n    );\n  }\n}\n\nconst statusProvjere = notes.length ? 'ZA PROVJERU' : 'OK';\nconst dateForName = /^\\d{4}-\\d{2}-\\d{2}$/.test(fields.datum_izdavanja)\n  ? fields.datum_izdavanja\n  : 'NEDOSTAJE-DATUM';\nconst nazivDatoteke = [\n  dateForName,\n  sanitizePart(fields.dobavljac) || 'NEPOZNAT',\n  sanitizePart(fields.broj_racuna) || 'BEZ-BROJA',\n].join('_') + '.pdf';\n\nlet mapaNaziv = '';\nif (/^\\d{4}-\\d{2}-\\d{2}$/.test(fields.datum_izdavanja)) {\n  mapaNaziv = fields.datum_izdavanja.slice(0, 7);\n} else {\n  mapaNaziv = $now.toISO().slice(0, 7);\n}\n\nconst trigger = $('Gmail Trigger').item.json;\nconst splitNode = $('Izdvoji PDF privitke').item;\n\nreturn {\n  json: {\n    ...fields,\n    status_provjere: statusProvjere,\n    napomena: notes.join('; '),\n    naziv_datoteke: nazivDatoteke,\n    mapa_naziv: mapaNaziv,\n    izvorni_email: trigger.from || trigger.From || splitNode.json.izvorni_email || '',\n    predmet_emaila: trigger.subject || trigger.Subject || splitNode.json.predmet_emaila || '',\n  },\n  binary: splitNode.binary,\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "045dda8f-2943-4d7e-832f-c671c1a01cc9",
+      "name": "Validacija i naziv"
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "operation": "search",
+        "searchMethod": "query",
+        "queryString": "={{ 'name = \\'' + $json.mapa_naziv + '\\' and mimeType = \\'application/vnd.google-apps.folder\\' and trashed = false' }}",
+        "limit": 1,
+        "filter": {
+          "driveId": {
+            "__rl": true,
+            "mode": "list",
+            "value": "My Drive"
+          },
+          "folderId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "YOUR_ULAZNI_RACUNI_FOLDER_ID"
+          },
+          "whatToSearch": "folders"
+        },
+        "options": {
+          "fields": [
+            "id",
+            "name"
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1360,
+        0
+      ],
+      "id": "6627468d-7125-4662-a2c5-341e792fc385",
+      "name": "Potrazi mjesecnu mapu",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_CREDENTIAL_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e3f06a22-63bf-4916-9703-dbd132900256",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1620,
+        0
+      ],
+      "id": "3f9ba744-1992-4c25-b402-87e604dab10a",
+      "name": "Mapa postoji?"
+    },
+    {
+      "parameters": {
+        "resource": "folder",
+        "operation": "create",
+        "name": "={{ $('Validacija i naziv').item.json.mapa_naziv }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_ULAZNI_RACUNI_FOLDER_ID"
+        },
+        "options": {
+          "simplifyOutput": true
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1880,
+        200
+      ],
+      "id": "8414f1f0-0ec1-41d9-954a-49e10fd4b944",
+      "name": "Izradi mjesecnu mapu",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_CREDENTIAL_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const validated = $('Validacija i naziv').item;\nconst folderId = $json.id;\n\nif (!folderId) {\n  throw new Error('Nedostaje ID mape na Google Driveu.');\n}\n\nreturn {\n  json: {\n    ...validated.json,\n    mapa_id: folderId,\n  },\n  binary: validated.binary,\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2140,
+        0
+      ],
+      "id": "6441e7bc-efeb-472b-a769-50a859f45613",
+      "name": "Pripremi prijenos"
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.naziv_datoteke }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.mapa_id }}"
+        },
+        "inputDataFieldName": "data",
+        "options": {
+          "simplifyOutput": true
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2400,
+        0
+      ],
+      "id": "2ec963be-a2ec-4e73-ab31-fac1654a0a4f",
+      "name": "Spremi PDF na Drive",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_CREDENTIAL_ID",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Racuni"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "datum_unosa": "={{ $now }}",
+            "dobavljac": "={{ $('Validacija i naziv').item.json.dobavljac }}",
+            "oib_dobavljaca": "={{ $('Validacija i naziv').item.json.oib_dobavljaca }}",
+            "broj_racuna": "={{ $('Validacija i naziv').item.json.broj_racuna }}",
+            "datum_izdavanja": "={{ $('Validacija i naziv').item.json.datum_izdavanja }}",
+            "datum_dospijeca": "={{ $('Validacija i naziv').item.json.datum_dospijeca }}",
+            "osnovica_eur": "={{ $('Validacija i naziv').item.json.osnovica_eur }}",
+            "pdv_eur": "={{ $('Validacija i naziv').item.json.pdv_eur }}",
+            "ukupno_eur": "={{ $('Validacija i naziv').item.json.ukupno_eur }}",
+            "iban": "={{ $('Validacija i naziv').item.json.iban }}",
+            "poziv_na_broj": "={{ $('Validacija i naziv').item.json.poziv_na_broj }}",
+            "naziv_datoteke": "={{ $('Validacija i naziv').item.json.naziv_datoteke }}",
+            "link_pdf": "={{ $('Spremi PDF na Drive').item.json.webViewLink || ('https://drive.google.com/file/d/' + $('Spremi PDF na Drive').item.json.id + '/view') }}",
+            "status_provjere": "={{ $('Validacija i naziv').item.json.status_provjere }}",
+            "napomena": "={{ $('Validacija i naziv').item.json.napomena }}",
+            "izvorni_email": "={{ $('Validacija i naziv').item.json.izvorni_email }}",
+            "predmet_emaila": "={{ $('Validacija i naziv').item.json.predmet_emaila }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "datum_unosa",
+              "displayName": "datum_unosa",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "dobavljac",
+              "displayName": "dobavljac",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "oib_dobavljaca",
+              "displayName": "oib_dobavljaca",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "broj_racuna",
+              "displayName": "broj_racuna",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "datum_izdavanja",
+              "displayName": "datum_izdavanja",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "datum_dospijeca",
+              "displayName": "datum_dospijeca",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "osnovica_eur",
+              "displayName": "osnovica_eur",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "pdv_eur",
+              "displayName": "pdv_eur",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ukupno_eur",
+              "displayName": "ukupno_eur",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "iban",
+              "displayName": "iban",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "poziv_na_broj",
+              "displayName": "poziv_na_broj",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "naziv_datoteke",
+              "displayName": "naziv_datoteke",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "link_pdf",
+              "displayName": "link_pdf",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status_provjere",
+              "displayName": "status_provjere",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "napomena",
+              "displayName": "napomena",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "izvorni_email",
+              "displayName": "izvorni_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "predmet_emaila",
+              "displayName": "predmet_emaila",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": true
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2660,
+        0
+      ],
+      "id": "bf55a445-b823-48bb-a10d-f8ca0ccf9534",
+      "name": "Upisi u tablicu",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "538867fe-f366-41ed-8855-24579c703a03",
+              "leftValue": "={{ $('Validacija i naziv').item.json.status_provjere }}",
+              "rightValue": "ZA PROVJERU",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2920,
+        0
+      ],
+      "id": "1a9f9168-2c2c-4d6e-a80b-067819209991",
+      "name": "Treba li provjera?"
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_REVIEW_EMAIL",
+        "subject": "=Račun za provjeru: {{ $('Validacija i naziv').item.json.dobavljac }} {{ $('Validacija i naziv').item.json.broj_racuna }}",
+        "emailType": "text",
+        "message": "=Račun je spremljen, ali treba ručnu provjeru.\n\nDobavljač: {{ $('Validacija i naziv').item.json.dobavljac }}\nOIB: {{ $('Validacija i naziv').item.json.oib_dobavljaca }}\nBroj računa: {{ $('Validacija i naziv').item.json.broj_racuna }}\nDatum izdavanja: {{ $('Validacija i naziv').item.json.datum_izdavanja }}\nUkupno: {{ $('Validacija i naziv').item.json.ukupno_eur }} EUR\nStatus: {{ $('Validacija i naziv').item.json.status_provjere }}\nNapomena: {{ $('Validacija i naziv').item.json.napomena }}\nPDF: {{ $('Spremi PDF na Drive').item.json.webViewLink }}\n",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3180,
+        -160
+      ],
+      "id": "94ef7b7d-472f-4f17-9214-414326fb1199",
+      "name": "Obavijest za provjeru",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Izdvoji PDF privitke",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Izdvoji PDF privitke": {
+      "main": [
+        [
+          {
+            "node": "Izvuci tekst iz PDF-a",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Izvuci tekst iz PDF-a": {
+      "main": [
+        [
+          {
+            "node": "Izvuci polja racuna",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "xAI Grok Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Izvuci polja racuna",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Izvuci polja racuna",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Izvuci polja racuna": {
+      "main": [
+        [
+          {
+            "node": "Validacija i naziv",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validacija i naziv": {
+      "main": [
+        [
+          {
+            "node": "Potrazi mjesecnu mapu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Potrazi mjesecnu mapu": {
+      "main": [
+        [
+          {
+            "node": "Mapa postoji?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mapa postoji?": {
+      "main": [
+        [
+          {
+            "node": "Pripremi prijenos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Izradi mjesecnu mapu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Izradi mjesecnu mapu": {
+      "main": [
+        [
+          {
+            "node": "Pripremi prijenos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pripremi prijenos": {
+      "main": [
+        [
+          {
+            "node": "Spremi PDF na Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Spremi PDF na Drive": {
+      "main": [
+        [
+          {
+            "node": "Upisi u tablicu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upisi u tablicu": {
+      "main": [
+        [
+          {
+            "node": "Treba li provjera?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Treba li provjera?": {
+      "main": [
+        [
+          {
+            "node": "Obavijest za provjeru",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timezone": "Europe/Zagreb"
+  }
+}
