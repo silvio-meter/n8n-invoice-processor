@@ -1,5 +1,7 @@
 # Invoice Processor for Small Businesses (n8n)
 
+> Part of my broader [n8n Automation Portfolio (8 production-grade workflows)](https://github.com/silvio-meter/n8n-portfolio).
+
 A self-hosted n8n workflow that processes incoming supplier invoices from a Gmail label. It extracts the key fields from each PDF, archives the renamed file on Google Drive, logs a row in Google Sheets, and emails the owner only when a document needs manual review.
 
 Nothing is posted to the accounting system automatically. Rows marked `ZA PROVJERU` stay in the sheet for a person to check.
